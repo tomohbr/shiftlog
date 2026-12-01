@@ -663,6 +663,35 @@ router.get('/inbox', authenticateToken, requireCompany, (req: AuthRequest, res: 
   res.json({ messages: rows });
 });
 
+// POST /api/line/inbox/:id/register { name, furigana?, display_name? }
+// 未登録の人から届いたメッセージを元に、その名前でスタッフを作って LINE とつなぐ（名前の送り方が崩れて登録カードが出なかったとき用）
+router.post('/inbox/:id/register', authenticateToken, requireCompany, async (req: AuthRequest, res: Response): Promise<void> => {
+  if (!isAdmin(req)) { res.status(403).json({ error: '管理者権限が必要です' }); return; }
+  const companyId = req.companyId!;
+  const row = db.prepare('SELECT * FROM line_inbox WHERE id = ? AND company_id = ?').get(Number(req.params.id), companyId) as any;
+  if (!row) { res.status(404).json({ error: 'メッセージがありません' }); return; }
+  const name = String(req.body?.name || '').trim().slice(0, 40);
+  const furigana = String(req.body?.furigana || '').trim().slice(0, 40) || null;
+  if (!name) { res.status(400).json({ error: '名前を入れてください' }); return; }
+  const linked = db.prepare('SELECT user_id FROM user_line_ids WHERE line_user_id = ? AND user_id IN (SELECT user_id FROM user_companies WHERE company_id = ?)').get(row.line_user_id, companyId) as any;
+  if (linked) { res.status(409).json({ error: 'このLINEは、もうスタッフとつながっています', user_id: linked.user_id }); return; }
+  if (!canAddStaff(companyId, 1)) { res.status(409).json({ error: 'スタッフ数がプランの上限に達しています' }); return; }
+  const uid = Number(db.prepare("INSERT INTO users (name, furigana, role, is_active) VALUES (?, ?, 'staff', 1)").run(name, furigana).lastInsertRowid);
+  db.prepare("INSERT INTO user_companies (user_id, company_id, role, employment_type, color) VALUES (?, ?, 'staff', 'part_time', '#4A90E2')").run(uid, companyId);
+  db.prepare('INSERT INTO user_line_ids (user_id, line_user_id) VALUES (?, ?) ON CONFLICT(user_id) DO UPDATE SET line_user_id = excluded.line_user_id').run(uid, row.line_user_id);
+  db.prepare("UPDATE line_registrations SET status = 'approved', user_id = ? WHERE company_id = ? AND line_user_id = ? AND status = 'pending'").run(uid, companyId, row.line_user_id);
+  db.prepare('UPDATE line_inbox SET user_id = ? WHERE company_id = ? AND line_user_id = ? AND user_id IS NULL').run(uid, companyId, row.line_user_id);
+  const dnReq = String(req.body?.display_name || '').trim().slice(0, 20);
+  if (dnReq) db.prepare('UPDATE user_companies SET display_name = ? WHERE user_id = ? AND company_id = ?').run(dnReq, uid, companyId);
+  else autoDisplayName(companyId, uid, name);
+  const s = db.prepare('SELECT channel_access_token FROM line_settings WHERE company_id = ?').get(companyId) as any;
+  if (s?.channel_access_token) {
+    await sendLineMessage(s.channel_access_token, row.line_user_id, linkedMsg(companyId, name));
+    await sendOpenCampaignsTo(companyId, uid);
+  }
+  res.json({ ok: true, user_id: uid });
+});
+
 // 呼び名（なければ氏名の空白の後ろ＝下の名前、区切りが無ければ氏名のまま）
 function callName(r: { name: string; display_name?: string | null }): string {
   if (r.display_name && r.display_name.trim()) return r.display_name.trim();
