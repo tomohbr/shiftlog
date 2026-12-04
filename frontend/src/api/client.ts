@@ -961,6 +961,8 @@ export interface InvReceipt { lines: { menu_id: number; qty: number; amount: num
 
 export interface InvPending { id: number; supplier: string; item_id: number; qty: number; note: string | null; status: 'open' | 'received' | 'cancelled'; created_at: string; received_at: string | null; name: string; count_unit: string }
 
+export interface InvCheckRow { id: number; store_id: number; date: string; name: string; unit: string | null; qty: number | null; sort: number; checked_at: string | null; updated_at: string; checked_by_name: string | null }
+
 export function invApi(key?: string) {
   const h = key ? { headers: { 'x-inv-key': key } } : {}
   return {
@@ -979,6 +981,11 @@ export function invApi(key?: string) {
     load: (store_id?: number, date?: string) => api.get<{ margin_pct: number; loads: InvLoad[]; reorder: InvReorder[]; per_count: InvPerCount[] }>('/inventory/load', { ...h, params: { store_id, date } }),
     setPerCount: (item_id: number, per_count: number) => api.post(`/inventory/items/${item_id}/per-count`, { per_count }, h),
     confirmLoad: (store_id: number, date: string, lines: { item_id: number; qty: number }[]) => api.post('/inventory/load/confirm', { store_id, date, lines }, h),
+    checks: (date: string) => api.get<{ date: string; stores: { id: number; name: string }[]; rows: InvCheckRow[] }>('/inventory/load/check', { ...h, params: { date } }),
+    addCheck: (row: { date: string; store_id: number; name: string; unit: string; qty: number | null }) => api.post<InvCheckRow>('/inventory/load/check', row, h),
+    patchCheck: (id: number, patch: { qty?: number | null; checked?: boolean; name?: string; unit?: string }) => api.patch<InvCheckRow>(`/inventory/load/check/${id}`, patch, h),
+    deleteCheck: (id: number) => api.delete(`/inventory/load/check/${id}`, h),
+    checksFromPlan: (date: string) => api.post<{ ok: true; added: number }>('/inventory/load/check/from-plan', { date }, h),
     purchase: (item_id: number, qty: number, note: string) => api.post('/inventory/purchase', { item_id, qty, note }, h),
     pending: () => api.get<InvPending[]>('/inventory/pending', h),
     addPending: (supplier: string, lines: { item_id: number; qty: number }[], note?: string) => api.post('/inventory/pending', { supplier, lines, note }, h),

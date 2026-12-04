@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { CheckCircle2, Circle, Loader2 } from 'lucide-react'
 import { InvApi, InvClosing, InvMe, InvRole } from '../../api/client'
 import BuyPanel from './BuyPanel'
+import CheckPanel from './CheckPanel'
 import CountPanel from './CountPanel'
 import LoadPanel from './LoadPanel'
 import MasterPanel from './MasterPanel'
@@ -11,12 +12,13 @@ import { InvCtx, Msg, errText, md } from './common'
 
 // 催事の在庫の画面（LINE の中と管理画面で共通）。役割で見えるタブが変わる。
 
-type Tab = 'count' | 'sales' | 'buy' | 'load' | 'company' | 'stock' | 'master'
+type Tab = 'count' | 'sales' | 'buy' | 'check' | 'load' | 'company' | 'stock' | 'master'
 const TABS: { id: Tab; label: string; roles: InvRole[]; web?: boolean }[] = [
   { id: 'count', label: '残りの数え', roles: ['part', 'full', 'admin'] },
   { id: 'sales', label: 'レジ締め', roles: ['full', 'admin'] },
   { id: 'buy', label: '買い足し・足りない', roles: ['part', 'full', 'admin'] },
-  { id: 'load', label: '積み込み', roles: ['admin'] },
+  { id: 'check', label: '積み込みチェック', roles: ['admin'] },
+  { id: 'load', label: '積み込みの案', roles: ['admin'] },
   { id: 'company', label: '会社在庫', roles: ['admin'] },
   { id: 'stock', label: '在庫・記録', roles: ['full', 'admin'] },
   { id: 'master', label: '設定', roles: ['admin'] },
@@ -103,6 +105,7 @@ export default function InventoryApp({ api, inLine, initialTab }: { api: InvApi;
           {cur === 'count' && <CountPanel ctx={ctx} loc={storeId!} />}
           {cur === 'sales' && <SalesPanel ctx={ctx} />}
           {cur === 'buy' && <BuyPanel ctx={ctx} />}
+          {cur === 'check' && <CheckPanel ctx={ctx} />}
           {cur === 'load' && <LoadPanel ctx={ctx} />}
           {cur === 'company' && <CompanyPanel ctx={ctx} />}
           {cur === 'stock' && <StockPanel ctx={ctx} />}

@@ -894,6 +894,21 @@ try {
       text TEXT NOT NULL,
       created_at DATETIME DEFAULT CURRENT_TIMESTAMP
     );
+    CREATE TABLE IF NOT EXISTS inv_load_checks (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      company_id INTEGER NOT NULL,
+      store_id INTEGER NOT NULL,
+      date TEXT NOT NULL,
+      name TEXT NOT NULL,
+      unit TEXT,
+      qty REAL,
+      sort INTEGER NOT NULL DEFAULT 0,
+      checked_at DATETIME,
+      checked_by INTEGER,
+      updated_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+      updated_by INTEGER
+    );
+    CREATE INDEX IF NOT EXISTS idx_inv_load_checks_day ON inv_load_checks(company_id, date);
     CREATE TABLE IF NOT EXISTS inv_notices (
       company_id INTEGER NOT NULL,
       key TEXT NOT NULL,

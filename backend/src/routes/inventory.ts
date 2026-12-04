@@ -312,6 +312,76 @@ router.delete('/requests/:id', enabled, (req: InvReq, res: Response): void => {
   res.json({ ok: true });
 });
 
+// 積み込みチェック（担当者）。数とチェックは1行ずつすぐ保存するので、タブを移っても別のスマホからでも同じものが見える
+const CHECK_COLS = 'c.id, c.store_id, c.date, c.name, c.unit, c.qty, c.sort, c.checked_at, c.updated_at, u.name AS checked_by_name';
+const checkRow = (companyId: number, id: number) => db.prepare(`SELECT ${CHECK_COLS} FROM inv_load_checks c LEFT JOIN users u ON u.id = c.checked_by WHERE c.id = ? AND c.company_id = ?`).get(id, companyId);
+
+// GET /api/inventory/load/check?date=
+router.get('/load/check', enabled, need('admin'), (req: InvReq, res: Response): void => {
+  const { companyId } = req.inv!;
+  const date = validDate(req.query.date) || businessDate();
+  const nameOf = storeName(companyId);
+  const rows = db.prepare(`SELECT ${CHECK_COLS} FROM inv_load_checks c LEFT JOIN users u ON u.id = c.checked_by WHERE c.company_id = ? AND c.date = ? ORDER BY c.sort, c.id`).all(companyId, date);
+  res.json({ date, stores: getSettings(companyId)!.store_ids.map(id => ({ id, name: nameOf(id) })), rows });
+});
+
+// POST /api/inventory/load/check { date, store_id, name, unit, qty }
+router.post('/load/check', enabled, need('admin'), (req: InvReq, res: Response): void => {
+  const { companyId, userId } = req.inv!;
+  const storeId = Number(req.body?.store_id);
+  if (!checkStore(req, res, storeId)) return;
+  const date = validDate(req.body?.date);
+  const name = String(req.body?.name || '').trim();
+  if (!date || !name) { res.status(400).json({ error: '品目の名前を入れてください' }); return; }
+  const qty = req.body?.qty === '' || req.body?.qty == null ? null : Number(req.body.qty);
+  const sort = (db.prepare('SELECT COALESCE(MAX(sort), 0) + 1 AS n FROM inv_load_checks WHERE company_id = ? AND date = ? AND store_id = ?').get(companyId, date, storeId) as any).n;
+  const r = db.prepare('INSERT INTO inv_load_checks (company_id, store_id, date, name, unit, qty, sort, updated_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+    .run(companyId, storeId, date, name, String(req.body?.unit || '').trim() || null, Number.isFinite(qty) ? qty : null, sort, userId);
+  res.json(checkRow(companyId, Number(r.lastInsertRowid)));
+});
+
+// PATCH /api/inventory/load/check/:id { qty?, checked?, name?, unit? }
+router.patch('/load/check/:id', enabled, need('admin'), (req: InvReq, res: Response): void => {
+  const { companyId, userId } = req.inv!;
+  const id = Number(req.params.id);
+  if (!checkRow(companyId, id)) { res.status(404).json({ error: 'この行は消されています。画面を開き直してください' }); return; }
+  const b = req.body || {};
+  if ('qty' in b) { const q = b.qty === '' || b.qty == null ? null : Number(b.qty); db.prepare('UPDATE inv_load_checks SET qty = ? WHERE id = ?').run(Number.isFinite(q) ? q : null, id); }
+  if ('name' in b && String(b.name).trim()) db.prepare('UPDATE inv_load_checks SET name = ? WHERE id = ?').run(String(b.name).trim(), id);
+  if ('unit' in b) db.prepare('UPDATE inv_load_checks SET unit = ? WHERE id = ?').run(String(b.unit || '').trim() || null, id);
+  if ('checked' in b) {
+    if (b.checked) db.prepare('UPDATE inv_load_checks SET checked_at = CURRENT_TIMESTAMP, checked_by = ? WHERE id = ?').run(userId, id);
+    else db.prepare('UPDATE inv_load_checks SET checked_at = NULL, checked_by = NULL WHERE id = ?').run(id);
+  }
+  db.prepare('UPDATE inv_load_checks SET updated_at = CURRENT_TIMESTAMP, updated_by = ? WHERE id = ?').run(userId, id);
+  res.json(checkRow(companyId, id));
+});
+
+router.delete('/load/check/:id', enabled, need('admin'), (req: InvReq, res: Response): void => {
+  db.prepare('DELETE FROM inv_load_checks WHERE id = ? AND company_id = ?').run(Number(req.params.id), req.inv!.companyId);
+  res.json({ ok: true });
+});
+
+// POST /api/inventory/load/check/from-plan { date } - 積み込みの案（積む数が1以上の品目）から行を作る。もうある品目は足さない
+router.post('/load/check/from-plan', enabled, need('admin'), (req: InvReq, res: Response): void => {
+  const { companyId, userId } = req.inv!;
+  const date = validDate(req.body?.date);
+  if (!date) { res.status(400).json({ error: '日付がありません' }); return; }
+  const ins = db.prepare('INSERT INTO inv_load_checks (company_id, store_id, date, name, unit, qty, sort, updated_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?)');
+  let added = 0;
+  db.transaction(() => {
+    for (const storeId of getSettings(companyId)!.store_ids) {
+      const have = new Set((db.prepare('SELECT name FROM inv_load_checks WHERE company_id = ? AND date = ? AND store_id = ?').all(companyId, date, storeId) as { name: string }[]).map(r => r.name));
+      let sort = (db.prepare('SELECT COALESCE(MAX(sort), 0) AS n FROM inv_load_checks WHERE company_id = ? AND date = ? AND store_id = ?').get(companyId, date, storeId) as any).n;
+      for (const l of buildLoad(companyId, storeId, date).lines) {
+        if (!(l.qty > 0) || have.has(l.name)) continue;
+        ins.run(companyId, storeId, date, l.name, l.count_unit, l.qty, ++sort, userId); added++;
+      }
+    }
+  })();
+  res.json({ ok: true, added });
+});
+
 // GET /api/inventory/load?store_id=&date= - 積み込みリスト（担当者）
 router.get('/load', enabled, need('admin'), (req: InvReq, res: Response): void => {
   const { companyId } = req.inv!;
