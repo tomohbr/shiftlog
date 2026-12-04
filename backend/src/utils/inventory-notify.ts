@@ -54,7 +54,7 @@ export function loadCard(companyId: number, s: InvSettings, today: string) {
   if (re.length) lines.push(`■ 発注の目安: ${re.map(r => `${r.name} 残り${fmt(r.total)}${r.count_unit}（約${fmt(r.days_left)}日分）`).join('、')}`);
   const pc = perCountSuggestions(companyId, today);
   if (pc.length) lines.push(`■ 実績では: ${pc.map(p => `${p.name} 1${p.count_unit}＝${fmt(p.suggested)}${p.use_unit}（今は${fmt(p.current)}）`).join('、')}。画面から直せます`);
-  const url = stockLiffUrl(companyId, 'tab=load');
+  const url = stockLiffUrl(companyId, 'tab=check');
   return buttonsCard('積み込みリスト', '次の積み込み（案）', lines, url ? [{ label: '開いて数を確定する', uri: url, primary: true, color: '#06C755' }] : []);
 }
 

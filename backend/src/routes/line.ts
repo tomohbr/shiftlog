@@ -1035,7 +1035,7 @@ async function handleText(text: string, companyId: number, lineUserId: string, t
         // 担当者: 画面の入口を全部並べる（一言でできることは「在庫の使い方」）
         await replyLine(token, replyToken, buttonsCard('在庫の画面', '在庫（担当者）', ['入庫・注文・数の確認はトークに一言でもできます。「在庫の使い方」で一覧。'], [
           { label: '会場の締め（数え・レジ）', uri: stockLiffUrl(companyId)!, primary: true, color: '#06C755' },
-          { label: '積み込み', uri: stockLiffUrl(companyId, 'tab=load')! },
+          { label: '積み込み', uri: stockLiffUrl(companyId, 'tab=check')! },
           { label: '会社在庫（数える・入庫・入荷待ち）', uri: stockLiffUrl(companyId, 'tab=company')! },
           { label: '在庫・記録', uri: stockLiffUrl(companyId, 'tab=stock')! },
           { label: '設定（品目・メニュー）', uri: stockLiffUrl(companyId, 'tab=master')! },
