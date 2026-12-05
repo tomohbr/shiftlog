@@ -154,8 +154,10 @@ router.get('/count', enabled, (req: InvReq, res: Response): void => {
   if (!checkStore(req, res, loc, true)) return;
   const date = validDate(req.query.date) || businessDate();
   const here = loc === COMPANY_LOC ? null : new Set(storeItemIds(companyId, loc));
-  const list = items(companyId).filter(i => (loc === COMPANY_LOC ? i.track_company : here!.has(i.id)));
   const cur = countOf(companyId, loc, date);
+  // その日に数えた品目は出す（「品目を足す」で数えたレジ袋など、記録上0でメニューにも無い物）
+  const counted = new Set<number>((cur?.lines || []).map((l: any) => l.item_id));
+  const list = items(companyId).filter(i => (loc === COMPANY_LOC ? i.track_company : here!.has(i.id) || counted.has(i.id)));
   const prev = db.prepare(`
     SELECT c.date, l.item_id, l.counted FROM inv_counts c JOIN inv_count_lines l ON l.count_id = c.id
     WHERE c.company_id = ? AND c.loc = ? AND c.date < ? ORDER BY c.date DESC

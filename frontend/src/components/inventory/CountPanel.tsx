@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Loader2, CheckCircle2, RotateCcw } from 'lucide-react'
+import { Loader2, CheckCircle2, RotateCcw, Plus } from 'lucide-react'
 import { InvClosing, InvItem } from '../../api/client'
 import { Card, InvCtx, Msg, Stepper, errText, fmt, hm, md } from './common'
 
 // 残りを数える画面。会場（閉店時・バイトも）と会社（火・金・担当者）の両方で使う。
 // 数が変わっていない品目は「前回と同じ」で埋められる。
 // 入れかけの数はこの端末に下書きとして残す（別のタブ・別のアプリに行っても、戻れば続きから。保存したら消す）。
+// 会場では、リストに出ていない品目（メニューで使わないレジ袋など）を「品目を足す」で数えられる。
 
 const draftKey = (loc: number, date: string) => `invCountDraft:${loc}:${date}`
 const readDraft = (key: string): Record<number, number | ''> | null => {
@@ -39,10 +40,13 @@ export default function CountPanel({ ctx, loc }: { ctx: InvCtx; loc: number }) {
     setLoading(true)
     try {
       const r = await api.getCount(loc, countDate)
-      setList(r.data.items)
       const server: Record<number, number | ''> = Object.fromEntries(r.data.lines.map(l => [l.item_id, l.counted]))
       const draft = readDraft(key)
+      // 下書きにある「足した品目」もリストに戻す
       const ids = new Set(r.data.items.map(i => i.id))
+      const added = isCompany || !draft ? [] : me.items.filter(i => !ids.has(i.id) && i.id in draft)
+      setList([...r.data.items, ...added])
+      for (const i of added) ids.add(i.id)
       const kept = draft ? Object.fromEntries(Object.entries(draft).filter(([id, v]) => ids.has(Number(id)) && v !== '')) : {}
       setVals({ ...server, ...kept })
       setRestored(Object.keys(kept).length > 0)
@@ -63,6 +67,13 @@ export default function CountPanel({ ctx, loc }: { ctx: InvCtx; loc: number }) {
   ].filter(g => g.rows.length), [list])
 
   const empty = list.filter(i => vals[i.id] === undefined || vals[i.id] === '')
+  const addable = isCompany ? [] : me.items.filter(i => i.active && !list.some(x => x.id === i.id))
+  const addItem = (id: number) => {
+    const it = addable.find(i => i.id === id)
+    if (!it) return
+    setList(l => [...l, it])
+    setValsDraft(v => ({ ...v, [id]: '' }))
+  }
   const fillPrev = () => setValsDraft(v => {
     const n = { ...v }
     for (const i of empty) if (prev.map.has(i.id)) n[i.id] = prev.map.get(i.id)!
@@ -124,6 +135,16 @@ export default function CountPanel({ ctx, loc }: { ctx: InvCtx; loc: number }) {
           </ul>
         </Card>
       ))}
+
+      {addable.length > 0 && (
+        <label className="w-full py-3 px-3 rounded-xl border-2 border-dashed border-gray-300 text-gray-700 font-bold flex items-center justify-center gap-2 relative">
+          <Plus className="w-4 h-4" />リストに無い品目を足す（レジ袋など）
+          <select value="" onChange={e => addItem(Number(e.target.value))} className="absolute inset-0 opacity-0 w-full" aria-label="リストに無い品目を足す">
+            <option value="">選んでください</option>
+            {addable.map(i => <option key={i.id} value={i.id}>{i.name}（{i.count_unit}）</option>)}
+          </select>
+        </label>
+      )}
 
       {msg && <Msg kind={msg.kind}>{msg.text}</Msg>}
 
