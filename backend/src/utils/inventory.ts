@@ -460,6 +460,41 @@ export function confirmLoad(companyId: number, storeId: number, date: string, li
   return tx();
 }
 
+// ---------- 積み込みチェック ----------
+
+/** 積み込みチェックの行がどの品目か。名前が同じ物、無ければ（）の中を除いて1つに決まる物。単位が違う行は数を足せないので結びつけない */
+export function itemOfCheck(companyId: number, name: string, unit: string | null): InvItem | null {
+  const all = items(companyId);
+  const bare = (t: string) => t.replace(/[（(][^）)]*[）)]/g, '').replace(/\s/g, '');
+  const near = all.filter(i => bare(i.name) === bare(name));
+  const it = all.find(i => i.name === name) || (near.length === 1 ? near[0] : null);
+  return it && (!unit || unit === it.count_unit) ? it : null;
+}
+
+/**
+ * 積み込みチェックの1行にチェックを付ける・外す。付けたらその数を会社から会場へ動かし、外したら元に戻す。
+ * すでに同じ状態なら何もしない（別の端末から遅れて届いた分で二重に動かさない）。
+ */
+export function setLoadCheck(companyId: number, id: number, checked: boolean, userId: number | null) {
+  db.transaction(() => {
+    const row = db.prepare('SELECT * FROM inv_load_checks WHERE id = ? AND company_id = ?').get(id, companyId) as any;
+    if (!row || !!row.checked_at === checked) return;
+    if (checked) db.prepare('UPDATE inv_load_checks SET checked_at = CURRENT_TIMESTAMP, checked_by = ? WHERE id = ?').run(userId, id);
+    else db.prepare('UPDATE inv_load_checks SET checked_at = NULL, checked_by = NULL WHERE id = ?').run(id);
+    db.prepare('INSERT INTO inv_load_check_log (company_id, check_id, action, qty, user_id) VALUES (?, ?, ?, ?, ?)').run(companyId, id, checked ? 'check' : 'uncheck', row.qty, userId);
+
+    const it = itemOfCheck(companyId, row.name, row.unit);
+    // 同じ日・会場を「積み込みの確定」で動かしてあるときは、二重に動かさない
+    const confirmed = !!db.prepare("SELECT 1 FROM inv_loads WHERE company_id = ? AND store_id = ? AND date = ? AND status = 'confirmed'").get(companyId, row.store_id, row.date);
+    writeMoves(companyId, `check:${id}`, checked && it && row.qty > 0 && !confirmed ? [
+      { date: row.date, loc: COMPANY_LOC, item_id: it.id, qty: -row.qty, type: 'load_out' },
+      { date: row.date, loc: row.store_id, item_id: it.id, qty: row.qty, type: 'load_in' },
+    ] : [], userId);
+    finalizeFrom(companyId, row.store_id, row.date);
+    finalizeFrom(companyId, COMPANY_LOC, row.date);
+  })();
+}
+
 // ---------- 締めの状況・差・発注の目安 ----------
 
 export function closingStatus(companyId: number, storeId: number, date: string) {

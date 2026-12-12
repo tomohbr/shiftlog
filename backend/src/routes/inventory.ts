@@ -7,7 +7,7 @@ import { verifyPunchKey } from './liff';
 import { installRichMenu } from './line';
 import { getJSTDate, getJSTTime } from '../utils/jst';
 import {
-  COMPANY_LOC, InvRole, addDays, addMove, buildLoad, businessDate, closingStatus, confirmLoad, countOf, dayTypeOf,
+  COMPANY_LOC, InvRole, setLoadCheck, addDays, addMove, buildLoad, businessDate, closingStatus, confirmLoad, countOf, dayTypeOf,
   DAYTYPE_LABEL, forecastMenus, getSettings, invRole, items, menus, menusForStore, nextOpenDay, openDays, perCountSuggestions,
   reorderAlerts, salesOf, saveCount, saveSales, staleItems, stockAt,
   storeItemIds, reviewCount,
@@ -315,7 +315,7 @@ router.delete('/requests/:id', enabled, (req: InvReq, res: Response): void => {
 });
 
 // 積み込みチェック（担当者）。数とチェックは1行ずつすぐ保存するので、タブを移っても別のスマホからでも同じものが見える
-const CHECK_COLS = 'c.id, c.store_id, c.date, c.name, c.unit, c.qty, c.sort, c.checked_at, c.updated_at, u.name AS checked_by_name';
+const CHECK_COLS = 'c.id, c.store_id, c.date, c.name, c.unit, c.qty, c.sort, c.checked_at, c.updated_at, u.name AS checked_by_name, EXISTS(SELECT 1 FROM inv_moves m WHERE m.company_id = c.company_id AND m.ref = \'check:\' || c.id) AS stocked';
 const checkRow = (companyId: number, id: number) => db.prepare(`SELECT ${CHECK_COLS} FROM inv_load_checks c LEFT JOIN users u ON u.id = c.checked_by WHERE c.id = ? AND c.company_id = ?`).get(id, companyId);
 
 // GET /api/inventory/load/check?date=
@@ -342,24 +342,30 @@ router.post('/load/check', enabled, need('admin'), (req: InvReq, res: Response):
   res.json(checkRow(companyId, Number(r.lastInsertRowid)));
 });
 
-// PATCH /api/inventory/load/check/:id { qty?, checked?, name?, unit? }
+// PATCH /api/inventory/load/check/:id { qty?, checked?, uncheck?, name?, unit? }
+// チェック済みの行は固定。外すのは uncheck: true を付けたときだけで、それ以外の変更は受けずに今の行を返す
+// （別の端末に残っていた古い変更が後から届いても、チェックや積んだ数が変わらないように）
 router.patch('/load/check/:id', enabled, need('admin'), (req: InvReq, res: Response): void => {
   const { companyId, userId } = req.inv!;
   const id = Number(req.params.id);
   if (!checkRow(companyId, id)) { res.status(404).json({ error: 'この行は消されています。画面を開き直してください' }); return; }
   const b = req.body || {};
+  const before = checkRow(companyId, id) as any;
+  if (before.checked_at) {
+    if (b.checked !== false || b.uncheck !== true) { res.json({ ...before, locked: true }); return; }
+    setLoadCheck(companyId, id, false, userId);
+  }
   if ('qty' in b) { const q = b.qty === '' || b.qty == null ? null : Number(b.qty); db.prepare('UPDATE inv_load_checks SET qty = ? WHERE id = ?').run(Number.isFinite(q) ? q : null, id); }
   if ('name' in b && String(b.name).trim()) db.prepare('UPDATE inv_load_checks SET name = ? WHERE id = ?').run(String(b.name).trim(), id);
   if ('unit' in b) db.prepare('UPDATE inv_load_checks SET unit = ? WHERE id = ?').run(String(b.unit || '').trim() || null, id);
-  if ('checked' in b) {
-    if (b.checked) db.prepare('UPDATE inv_load_checks SET checked_at = CURRENT_TIMESTAMP, checked_by = ? WHERE id = ?').run(userId, id);
-    else db.prepare('UPDATE inv_load_checks SET checked_at = NULL, checked_by = NULL WHERE id = ?').run(id);
-  }
+  if (b.checked === true) setLoadCheck(companyId, id, true, userId);
   db.prepare('UPDATE inv_load_checks SET updated_at = CURRENT_TIMESTAMP, updated_by = ? WHERE id = ?').run(userId, id);
   res.json(checkRow(companyId, id));
 });
 
 router.delete('/load/check/:id', enabled, need('admin'), (req: InvReq, res: Response): void => {
+  const row = checkRow(req.inv!.companyId, Number(req.params.id)) as any;
+  if (row?.checked_at) { res.status(409).json({ error: '積み込み済みの行です。チェックを外してから消してください' }); return; }
   db.prepare('DELETE FROM inv_load_checks WHERE id = ? AND company_id = ?').run(Number(req.params.id), req.inv!.companyId);
   res.json({ ok: true });
 });

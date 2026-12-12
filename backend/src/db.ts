@@ -909,6 +909,15 @@ try {
       updated_by INTEGER
     );
     CREATE INDEX IF NOT EXISTS idx_inv_load_checks_day ON inv_load_checks(company_id, date);
+    CREATE TABLE IF NOT EXISTS inv_load_check_log (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      company_id INTEGER NOT NULL,
+      check_id INTEGER NOT NULL,
+      action TEXT NOT NULL,
+      qty REAL,
+      user_id INTEGER,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    );
     CREATE TABLE IF NOT EXISTS inv_notices (
       company_id INTEGER NOT NULL,
       key TEXT NOT NULL,
